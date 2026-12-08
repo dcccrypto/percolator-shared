@@ -15,7 +15,8 @@ export type StopFn = () => void | Promise<void>;
 export interface StreamSource {
     id: string;
     kind: "grpc" | "ws" | "poll";
-    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, onError: (e: Error) => void): Promise<StopFn>;
+    /** `onAlive` (optional) lets a source prove liveness without an account update (e.g. a slot heartbeat on a quiet market). */
+    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, onError: (e: Error) => void, onAlive?: () => void): Promise<StopFn>;
 }
 export interface StreamPoolOptions {
     /** No message from the active source for this long = failover (default 5 s). */
@@ -25,6 +26,8 @@ export interface StreamPoolOptions {
     /** Called after every switch with the account keys; returns the current values so the gap is closed. */
     resync?: (keys: readonly string[]) => Promise<AccountUpdate[]>;
     now?: () => number;
+    /** Called when a source fails to start or reports an error (id plus a short reason, never a URL). */
+    onSourceError?: (id: string, reason: string) => void;
     timers?: PoolTimers & {
         setInterval(fn: () => void, ms: number): unknown;
         clearInterval(h: unknown): void;
@@ -46,6 +49,10 @@ export declare class StreamPool {
     private running;
     private switching;
     private keys;
+    /** A source reported an error while a switch was in flight; handled once the switch ends. */
+    private pendingFail;
+    /** The source whose start() is in flight inside switchTo (-1 when none). */
+    private starting;
     private onUpdate;
     /** Source switches since start (metrics). */
     switches: number;
@@ -56,9 +63,14 @@ export declare class StreamPool {
     } | null;
     start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void): Promise<StopFn>;
     private deliver;
+    private stopAll;
+    /** Call the observability hook without letting a throwing hook break failover. Reasons are redacted of URLs. */
+    private report;
     private stopCurrent;
     /** Start the first source at or after `from` (wrapping once) that is not in its retry cool-off. */
+    private switchP;
     private switchTo;
+    private doSwitchTo;
     private onSourceError;
     private tick;
 }
@@ -74,5 +86,7 @@ export declare class PollingAccountSource implements StreamSource {
             maxStaleSlots?: number;
         }): Promise<T>;
     }, intervalMs?: number, timers?: Pick<NonNullable<StreamPoolOptions["timers"]>, "setInterval" | "clearInterval">);
-    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void): Promise<StopFn>;
+    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, _onError?: (e: Error) => void, onAlive?: () => void): Promise<StopFn>;
 }
+/** Replace anything that looks like a URL (may carry an API key) before it reaches a log or hook. */
+export declare function redactUrls(s: string): string;

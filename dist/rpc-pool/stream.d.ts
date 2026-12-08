@@ -49,7 +49,6 @@ export declare class StreamPool {
     private running;
     private switching;
     private keys;
-    private stopPromise;
     /** A source reported an error while a switch was in flight; handled once the switch ends. */
     private pendingFail;
     /** The source whose start() is in flight inside switchTo (-1 when none). */
@@ -69,7 +68,9 @@ export declare class StreamPool {
     private report;
     private stopCurrent;
     /** Start the first source at or after `from` (wrapping once) that is not in its retry cool-off. */
+    private switchP;
     private switchTo;
+    private doSwitchTo;
     private onSourceError;
     private tick;
 }

@@ -60,7 +60,6 @@ export class StreamPool {
   private running = false;
   private switching = false;
   private keys: readonly string[] = [];
-  private stopPromise: Promise<void> | null = null;
   /** A source reported an error while a switch was in flight; handled once the switch ends. */
   private pendingFail: number | null = null;
   /** The source whose start() is in flight inside switchTo (-1 when none). */
@@ -91,10 +90,12 @@ export class StreamPool {
     this.running = true;
     await this.switchTo(0, false);
     this.watchdog = this.timers.setInterval(() => void this.tick(), Math.max(50, Math.floor(this.staleMs / 2)));
-    return () => (this.stopPromise ??= this.stopAll());
+    let stopP: Promise<void> | null = null; // per start: a restarted pool gets a fresh stop
+    return () => (stopP ??= this.stopAll());
   }
 
   private deliver(u: AccountUpdate): void {
+    if (!this.running) return;
     const last = this.lastSlot.get(u.pubkey);
     if (last !== undefined && u.slot <= last) return; // duplicate or older: drop
     this.lastSlot.set(u.pubkey, u.slot);
@@ -107,6 +108,9 @@ export class StreamPool {
     if (this.watchdog !== null) this.timers.clearInterval(this.watchdog);
     await this.stopCurrent();
     this.active = -1;
+    // Wait for an in-flight start so its source is torn down before the caller's await stop() resolves (R2).
+    if (this.switchP) await this.switchP.catch(() => undefined);
+    await this.stopCurrent();
   }
 
   /** Call the observability hook without letting a throwing hook break failover. Reasons are redacted of URLs. */
@@ -131,7 +135,15 @@ export class StreamPool {
   }
 
   /** Start the first source at or after `from` (wrapping once) that is not in its retry cool-off. */
-  private async switchTo(from: number, resync: boolean): Promise<void> {
+  private switchP: Promise<void> | null = null;
+
+  private switchTo(from: number, resync: boolean): Promise<void> {
+    const p = this.doSwitchTo(from, resync);
+    this.switchP = p;
+    return p;
+  }
+
+  private async doSwitchTo(from: number, resync: boolean): Promise<void> {
     if (this.switching) return;
     this.switching = true;
     try {

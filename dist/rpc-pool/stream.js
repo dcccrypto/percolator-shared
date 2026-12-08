@@ -24,7 +24,6 @@ export class StreamPool {
     running = false;
     switching = false;
     keys = [];
-    stopPromise = null;
     /** A source reported an error while a switch was in flight; handled once the switch ends. */
     pendingFail = null;
     /** The source whose start() is in flight inside switchTo (-1 when none). */
@@ -52,9 +51,12 @@ export class StreamPool {
         this.running = true;
         await this.switchTo(0, false);
         this.watchdog = this.timers.setInterval(() => void this.tick(), Math.max(50, Math.floor(this.staleMs / 2)));
-        return () => (this.stopPromise ??= this.stopAll());
+        let stopP = null; // per start: a restarted pool gets a fresh stop
+        return () => (stopP ??= this.stopAll());
     }
     deliver(u) {
+        if (!this.running)
+            return;
         const last = this.lastSlot.get(u.pubkey);
         if (last !== undefined && u.slot <= last)
             return; // duplicate or older: drop
@@ -68,6 +70,10 @@ export class StreamPool {
             this.timers.clearInterval(this.watchdog);
         await this.stopCurrent();
         this.active = -1;
+        // Wait for an in-flight start so its source is torn down before the caller's await stop() resolves (R2).
+        if (this.switchP)
+            await this.switchP.catch(() => undefined);
+        await this.stopCurrent();
     }
     /** Call the observability hook without letting a throwing hook break failover. Reasons are redacted of URLs. */
     report(id, reason) {
@@ -91,7 +97,13 @@ export class StreamPool {
         }
     }
     /** Start the first source at or after `from` (wrapping once) that is not in its retry cool-off. */
-    async switchTo(from, resync) {
+    switchP = null;
+    switchTo(from, resync) {
+        const p = this.doSwitchTo(from, resync);
+        this.switchP = p;
+        return p;
+    }
+    async doSwitchTo(from, resync) {
         if (this.switching)
             return;
         this.switching = true;

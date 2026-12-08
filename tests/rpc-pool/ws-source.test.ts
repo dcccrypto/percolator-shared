@@ -170,3 +170,29 @@ describe("WebSocketAccountSource error reporting (review #38)", () => {
     await expect(src.start(["K1"], () => undefined, () => undefined)).rejects.toThrow(/^stream pub: connect failed$/);
   });
 });
+
+describe("StreamPool stop (re-review #38 R1/R2)", () => {
+  it("R1: start -> stop -> start -> stop really stops the second run", async () => {
+    const a = new Scripted("a");
+    const pool = new StreamPool([a], { staleMs: 200 });
+    const s1 = await pool.start(["K1"], () => undefined);
+    await s1();
+    const s2 = await pool.start(["K1"], () => undefined);
+    await s2();
+    await sleep(500);
+    expect(a.starts).toBe(2);
+    expect(a.stops).toBe(2);
+    expect(pool.activeSource()).toBeNull();
+  });
+
+  it("R2: await stop() waits for an in-flight source start to be torn down", async () => {
+    const a = new Scripted("a");
+    const b = new Scripted("b", { startDelayMs: 80 });
+    const pool = new StreamPool([a, b], { staleMs: 1000, retryAfterMs: 10_000 });
+    const stop = await pool.start(["K1"], () => undefined);
+    a.onErr!(new Error("down"));
+    await sleep(20);
+    await stop();
+    expect(b.stops).toBe(1);
+  });
+});

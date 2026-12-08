@@ -97,7 +97,7 @@ export declare function get24hVolume(slabAddress: string): Promise<{
     tradeCount: number;
 }>;
 export declare function getGlobalRecentTrades(limit?: number): Promise<TradeRow[]>;
-export declare function getPriceHistory(slabAddress: string, sinceEpoch: number): Promise<OraclePriceRow[]>;
+export declare function getPriceHistory(slabAddress: string, sinceEpoch: number, limit?: number): Promise<OraclePriceRow[]>;
 export interface FundingHistoryRow {
     id: string;
     market_slab: string;

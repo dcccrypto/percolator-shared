@@ -20,7 +20,7 @@ export interface RpcPoolOptions {
   hedgeCapMs?: number;
   /** Hedge delay for a provider with no samples yet (default 250 ms). */
   hedgeDefaultMs?: number;
-  /** A result whose context slot is more than this many slots behind the best slot seen (per commitment) is rejected. Default 25. */
+  /** A result whose context slot is more than this many slots behind the best slot seen (per commitment) is rejected. Default 0 (strict: never serve an older slot; raise it to tolerate some lag). */
   maxStaleSlots?: number;
   cooldown?: Partial<CooldownPolicy>;
   /** Most providers one read may touch (default 3). */

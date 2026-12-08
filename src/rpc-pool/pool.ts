@@ -154,7 +154,7 @@ export class RpcPool {
     this.hedgeFloorMs = opts.hedgeFloorMs ?? 150;
     this.hedgeCapMs = opts.hedgeCapMs ?? 1000;
     this.hedgeDefaultMs = opts.hedgeDefaultMs ?? 250;
-    this.maxStaleSlots = opts.maxStaleSlots ?? 25;
+    this.maxStaleSlots = opts.maxStaleSlots ?? 0; // strict by default: never serve a slot older than the watermark
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.cd = { baseMs: 30_000, maxMs: 300_000, strikeWindowMs: 60_000, ...opts.cooldown };
     const t0 = this.now();
@@ -399,14 +399,18 @@ export class RpcPool {
     const never = new AbortController().signal; // sends are never cancelled once started
     const results = await Promise.allSettled(routes.map((p) => this.attempt(p, "sendTransaction", [b64, cfg], never, Number.MAX_SAFE_INTEGER)));
     for (const r of results) if (r.status === "fulfilled" && typeof r.value === "string") return r.value;
+    // A route's outcome is DEFINITE only if the node answered with a JSON-RPC error, the route was locally throttled, or it was refused
+    // for rate (429). A timeout, reset, 5xx, or a route that settled in an unexpected way is AMBIGUOUS: the bytes may have been forwarded.
+    const definite = (r: PromiseSettledResult<unknown>) =>
+      r.status === "rejected" && (r.reason instanceof Throttled || (r.reason instanceof AttemptFailed && (r.reason.nodeRejected || r.reason.rateLimited)));
+    if (!results.every(definite)) throw new SendAmbiguousError(signature);
     const rejected = results.flatMap((r) => (r.status === "rejected" && r.reason instanceof AttemptFailed ? [r.reason] : []));
     const node = rejected.find((f) => f.nodeRejected);
-    if (node) throw new RpcPoolError("request", node.rpcMessage ?? "transaction rejected", node.rpcCode);
+    // Definite and carries no signature: nothing was processed. The signature is attached anyway so the caller can look it up.
+    if (node) throw new RpcPoolError("request", node.rpcMessage ?? "transaction rejected", node.rpcCode, signature);
     const throttledOnly = results.every((r) => r.status === "rejected" && r.reason instanceof Throttled);
-    if (throttledOnly) throw new RpcPoolError("rate_limited", "every send route is locally rate limited; nothing was sent");
-    // 429 / 401 / 403 / quota are definite pre-processing refusals on that route; if every route refused that way nothing was processed.
-    if (rejected.length === results.length && rejected.every((f) => f.rateLimited)) throw new RpcPoolError("rate_limited", "every send route refused for rate; nothing was sent");
-    throw new SendAmbiguousError(signature);
+    if (throttledOnly) throw new RpcPoolError("rate_limited", "every send route is locally rate limited; nothing was sent", undefined, signature);
+    throw new RpcPoolError("rate_limited", "every send route refused for rate; nothing was sent", undefined, signature);
   }
 
   /** Poll `getSignatureStatuses` through the read pool until `commitment` is reached or `timeoutMs` passes. */

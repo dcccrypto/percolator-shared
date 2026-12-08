@@ -39,7 +39,9 @@ export declare class RpcPoolError extends Error {
     readonly code: RpcPoolErrorCode;
     /** JSON-RPC error code when the node itself rejected the request (code === "request"). */
     readonly rpcCode?: number;
-    constructor(code: RpcPoolErrorCode, message: string, rpcCode?: number);
+    /** For send errors: the locally computed signature of the transaction, so the caller can look it up instead of re-signing. */
+    readonly signature?: string;
+    constructor(code: RpcPoolErrorCode, message: string, rpcCode?: number, signature?: string);
 }
 /**
  * A send that may have been processed (timeout, dropped connection, 5xx after the body left) on every route.

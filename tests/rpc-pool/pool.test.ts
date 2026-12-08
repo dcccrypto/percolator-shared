@@ -124,10 +124,10 @@ describe("slot watermark: never serve the past", () => {
     await expect(pool.read("getMultipleAccounts", [[], { commitment: "confirmed" }])).rejects.toMatchObject({ code: "stale" });
   });
 
-  it("accepts a result inside the tolerance and is per commitment", async () => {
+  it("accepts a result inside an EXPLICIT tolerance and is per commitment", async () => {
     let aUp = true;
     const f = fakeFetch({ [A]: () => (aUp ? slot(1000) : status(503)), [B]: () => slot(990) });
-    const pool = new RpcPool([spec("a", A), spec("b", B)], { fetchImpl: f.impl, ...fast });
+    const pool = new RpcPool([spec("a", A), spec("b", B)], { fetchImpl: f.impl, maxStaleSlots: 25, ...fast });
     await pool.read("getMultipleAccounts", [[], { commitment: "processed" }]);
     aUp = false;
     expect((await pool.read<{ context: { slot: number } }>("getMultipleAccounts", [[], { commitment: "processed" }])).context.slot).toBe(990);
@@ -282,6 +282,40 @@ describe("send path (separate from reads)", () => {
     const err = (await pool.send(raw).catch((e) => e)) as SendAmbiguousError;
     expect(err).toBeInstanceOf(SendAmbiguousError);
     expect(err.signature).toBe(signature);
+  });
+
+  it("MIXED send outcome: one route node-rejected, another timed out → ambiguous with the signature (the other route may have forwarded it)", async () => {
+    const { raw, signature } = fakeTx();
+    const f = fakeFetch({ [A]: () => rpcErr(-32002, "Blockhash not found"), [B]: async () => (await sleep(400), json(signature)) });
+    const pool = new RpcPool([send("a", A), send("b", B)], { fetchImpl: f.impl, ...fast, requestTimeoutMs: 50 });
+    const err = (await pool.send(raw).catch((e) => e)) as SendAmbiguousError;
+    expect(err).toBeInstanceOf(SendAmbiguousError);
+    expect(err.signature).toBe(signature);
+  });
+
+  it("MIXED send outcome: one route node-rejected, another 5xx → ambiguous with the signature", async () => {
+    const { raw, signature } = fakeTx();
+    const f = fakeFetch({ [A]: () => rpcErr(-32002, "Blockhash not found"), [B]: () => status(503) });
+    const err = (await new RpcPool([send("a", A), send("b", B)], { fetchImpl: f.impl, ...fast }).send(raw).catch((e) => e)) as SendAmbiguousError;
+    expect(err).toBeInstanceOf(SendAmbiguousError);
+    expect(err.signature).toBe(signature);
+  });
+
+  it("every route definite (node-rejected and 429) → request error that still carries the signature", async () => {
+    const { raw, signature } = fakeTx();
+    const f = fakeFetch({ [A]: () => rpcErr(-32002, "Blockhash not found"), [B]: () => status(429) });
+    const err = (await new RpcPool([send("a", A), send("b", B)], { fetchImpl: f.impl, ...fast }).send(raw).catch((e) => e)) as RpcPoolError;
+    expect(err).not.toBeInstanceOf(SendAmbiguousError);
+    expect(err).toMatchObject({ code: "request", signature });
+  });
+
+  it("the default staleness tolerance is strict (0)", async () => {
+    let aSlot = 1000;
+    const f = fakeFetch({ [A]: () => slot(aSlot), [B]: () => slot(999) });
+    const pool = new RpcPool([spec("a", A), spec("b", B)], { fetchImpl: f.impl, ...fast });
+    await pool.read("getMultipleAccounts", [[]]);
+    aSlot = 998;
+    await expect(pool.read("getMultipleAccounts", [[]])).rejects.toMatchObject({ code: "stale" });
   });
 
   it("every route refused for rate → rate_limited (nothing was sent)", async () => {

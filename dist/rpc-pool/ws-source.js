@@ -29,13 +29,20 @@ export class WebSocketAccountSource {
         const now = this.opts.now ?? Date.now;
         const heartbeat = this.opts.slotHeartbeat ?? true;
         const every = this.opts.heartbeatEveryMs ?? 1000;
-        const ws = factory(this.url);
+        let ws;
+        try {
+            ws = factory(this.url);
+        }
+        catch {
+            throw new Error(`stream ${this.id}: connect failed`);
+        }
         const subToKey = new Map();
         const reqToKey = new Map(); // null = the slot heartbeat
         let pending = keys.length + (heartbeat ? 1 : 0);
         let started = false;
         let stopped = false;
         let lastAlive = 0;
+        let reported = false; // error then close is one failure
         return await new Promise((resolve, reject) => {
             const fail = (why) => {
                 if (stopped)
@@ -50,6 +57,9 @@ export class WebSocketAccountSource {
                     reject(new Error(`stream ${this.id}: ${why}`));
                 }
                 else {
+                    if (reported)
+                        return;
+                    reported = true;
                     onError(new Error(`stream ${this.id}: ${why}`));
                 }
             };

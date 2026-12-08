@@ -60,13 +60,19 @@ export class WebSocketAccountSource implements StreamSource {
     const now = this.opts.now ?? Date.now;
     const heartbeat = this.opts.slotHeartbeat ?? true;
     const every = this.opts.heartbeatEveryMs ?? 1000;
-    const ws = factory(this.url);
+    let ws: WebSocketLike;
+    try {
+      ws = factory(this.url);
+    } catch {
+      throw new Error(`stream ${this.id}: connect failed`);
+    }
     const subToKey = new Map<number, string>();
     const reqToKey = new Map<number, string | null>(); // null = the slot heartbeat
     let pending = keys.length + (heartbeat ? 1 : 0);
     let started = false;
     let stopped = false;
     let lastAlive = 0;
+    let reported = false; // error then close is one failure
 
     return await new Promise<StopFn>((resolve, reject) => {
       const fail = (why: string) => {
@@ -77,6 +83,8 @@ export class WebSocketAccountSource implements StreamSource {
           try { ws.close(); } catch { /* already closed */ }
           reject(new Error(`stream ${this.id}: ${why}`));
         } else {
+          if (reported) return;
+          reported = true;
           onError(new Error(`stream ${this.id}: ${why}`));
         }
       };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StreamPool, WebSocketAccountSource, createAccountStreamFromEnv, type AccountUpdate, type StreamSource, type WebSocketLike } from "../../src/rpc-pool/index.js";
+import { StreamPool, PollingAccountSource, redactUrls, WebSocketAccountSource, createAccountStreamFromEnv, type AccountUpdate, type StreamSource, type WebSocketLike } from "../../src/rpc-pool/index.js";
 import { sleep } from "./helpers.js";
 
 type L = (ev: { data?: unknown }) => void;
@@ -77,5 +77,96 @@ describe("createAccountStreamFromEnv", () => {
   });
   it("no stream provider and no pool is a boot error", () => {
     expect(() => createAccountStreamFromEnv({ ...env, W1: "", W2: "" } as unknown as NodeJS.ProcessEnv)).toThrow(/no stream source/);
+  });
+});
+
+/** Scripted source: starts, fails on demand, records stops. */
+class Scripted implements StreamSource {
+  readonly kind = "ws" as const;
+  starts = 0;
+  stops = 0;
+  onErr: ((e: Error) => void) | null = null;
+  constructor(readonly id: string, private readonly opts: { failStart?: boolean; startDelayMs?: number } = {}) {}
+  async start(_k: readonly string[], _u: (u: AccountUpdate) => void, onError: (e: Error) => void): Promise<() => void> {
+    this.starts++;
+    this.onErr = onError; // sources hand their error callback over before start resolves
+    if (this.opts.startDelayMs) await sleep(this.opts.startDelayMs);
+    if (this.opts.failStart) throw new Error(`stream ${this.id}: down`);
+    return () => { this.stops++; };
+  }
+}
+
+describe("StreamPool failover robustness (review #38)", () => {
+  it("B1: the polling last resort stays active on a quiet market", async () => {
+    const ws = new Scripted("ws", { failStart: true });
+    const rpc = { read: async <T>() => ({ context: { slot: 10 }, value: [{ data: ["AAAA", "base64"] }] }) as T };
+    const poll = new PollingAccountSource("poll", rpc, 30);
+    const pool = new StreamPool([ws, poll], { staleMs: 100, retryAfterMs: 2000 });
+    const stop = await pool.start(["K1"], () => undefined);
+    await sleep(700); // several staleMs; before the fix the pool sat at no source most of the time
+    expect(pool.activeSource()?.id).toBe("poll");
+    await stop();
+  });
+
+  it("N1: a throwing onSourceError hook does not block failover", async () => {
+    const a = new Scripted("a");
+    const b = new Scripted("b");
+    const pool = new StreamPool([a, b], { staleMs: 60, retryAfterMs: 10_000, onSourceError: () => { throw new Error("hook threw"); } });
+    const stop = await pool.start(["K1"], () => undefined);
+    expect(pool.activeSource()?.id).toBe("a");
+    a.onErr!(new Error("x"));
+    await sleep(30);
+    expect(pool.activeSource()?.id).toBe("b");
+    await stop();
+  });
+
+  it("N2: stop() while a failover start is in flight stops the newly started source (no leak)", async () => {
+    const a = new Scripted("a");
+    const b = new Scripted("b", { startDelayMs: 80 });
+    const pool = new StreamPool([a, b], { staleMs: 1000, retryAfterMs: 10_000 });
+    const stop = await pool.start(["K1"], () => undefined);
+    a.onErr!(new Error("down")); // starts switching to b (slow)
+    await sleep(20);
+    await stop(); // pool stopped while b.start is pending
+    await sleep(150);
+    expect(b.starts).toBe(1);
+    expect(b.stops).toBe(1);
+    expect(pool.activeSource()).toBeNull();
+  });
+
+  it("N3: a source error raised during a switch is not lost", async () => {
+    const a = new Scripted("a");
+    const b = new Scripted("b", { startDelayMs: 60 });
+    const c = new Scripted("c");
+    const pool = new StreamPool([a, b, c], { staleMs: 5000, retryAfterMs: 10_000 });
+    const stop = await pool.start(["K1"], () => undefined);
+    a.onErr!(new Error("down")); // switching to b
+    await sleep(15);
+    b.onErr?.(new Error("b died during its own start"));
+    await sleep(250);
+    expect(pool.activeSource()?.id).toBe("c");
+    await stop();
+  });
+
+  it("N4: URLs (which may carry keys) are redacted before the hook sees them", () => {
+    expect(redactUrls("start failed: Invalid URL: wss://rpc.example/?api-key=SECRET")).toBe("start failed: Invalid URL: <url>");
+  });
+
+});
+
+describe("WebSocketAccountSource error reporting (review #38)", () => {
+  it("N3: error followed by close after start is reported once", async () => {
+    let ws!: FakeWs;
+    const src = new WebSocketAccountSource("pub", "wss://x.example", { factory: (u) => (ws = new FakeWs(u)) });
+    let errs = 0;
+    await src.start(["K1"], () => undefined, () => { errs++; });
+    ws.emit("error");
+    ws.close();
+    expect(errs).toBe(1);
+  });
+
+  it("N4: a factory that throws an error containing the URL does not leak it", async () => {
+    const src = new WebSocketAccountSource("pub", "wss://x.example/?api-key=SECRET", { factory: (u) => { throw new Error(`Invalid URL: ${u}`); } });
+    await expect(src.start(["K1"], () => undefined, () => undefined)).rejects.toThrow(/^stream pub: connect failed$/);
   });
 });

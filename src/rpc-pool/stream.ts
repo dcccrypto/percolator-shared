@@ -60,6 +60,11 @@ export class StreamPool {
   private running = false;
   private switching = false;
   private keys: readonly string[] = [];
+  private stopPromise: Promise<void> | null = null;
+  /** A source reported an error while a switch was in flight; handled once the switch ends. */
+  private pendingFail: number | null = null;
+  /** The source whose start() is in flight inside switchTo (-1 when none). */
+  private starting = -1;
   private onUpdate: (u: AccountUpdate) => void = () => undefined;
   /** Source switches since start (metrics). */
   switches = 0;
@@ -86,11 +91,7 @@ export class StreamPool {
     this.running = true;
     await this.switchTo(0, false);
     this.watchdog = this.timers.setInterval(() => void this.tick(), Math.max(50, Math.floor(this.staleMs / 2)));
-    return async () => {
-      this.running = false;
-      if (this.watchdog !== null) this.timers.clearInterval(this.watchdog);
-      await this.stopCurrent();
-    };
+    return () => (this.stopPromise ??= this.stopAll());
   }
 
   private deliver(u: AccountUpdate): void {
@@ -99,6 +100,22 @@ export class StreamPool {
     this.lastSlot.set(u.pubkey, u.slot);
     this.lastMsg = this.now();
     this.onUpdate(u);
+  }
+
+  private async stopAll(): Promise<void> {
+    this.running = false;
+    if (this.watchdog !== null) this.timers.clearInterval(this.watchdog);
+    await this.stopCurrent();
+    this.active = -1;
+  }
+
+  /** Call the observability hook without letting a throwing hook break failover. Reasons are redacted of URLs. */
+  private report(id: string, reason: string): void {
+    try {
+      this.opts.onSourceError?.(id, redactUrls(reason));
+    } catch {
+      /* observability only */
+    }
   }
 
   private async stopCurrent(): Promise<void> {
@@ -126,20 +143,32 @@ export class StreamPool {
         const failed = this.failedAt.get(src.id);
         if (failed !== undefined && this.now() - failed < this.retryAfterMs && n > 1) continue;
         try {
-          this.stopActive = await src.start(
+          this.starting = i;
+          const stop = await src.start(
             this.keys,
             (u) => this.deliver({ ...u, source: src.id }),
             (e) => {
-              this.opts.onSourceError?.(src.id, e?.message ?? "error");
+              this.report(src.id, e?.message ?? "error");
               void this.onSourceError(i);
             },
             () => {
               if (this.active === i) this.lastMsg = this.now();
             },
           );
+          this.starting = -1;
+          if (!this.running) {
+            // stop() landed while this start was in flight: don't leak the started source.
+            try {
+              await stop();
+            } catch {
+              /* already gone */
+            }
+            return;
+          }
+          this.stopActive = stop;
           this.active = i;
           this.lastMsg = this.now();
-          this.failedAt.delete(src.id);
+          if (this.pendingFail !== i) this.failedAt.delete(src.id);
           if (resync && this.opts.resync) {
             try {
               for (const u of await this.opts.resync(this.keys)) this.deliver({ ...u, source: u.source || "resync" });
@@ -149,18 +178,28 @@ export class StreamPool {
           }
           return;
         } catch (e) {
-          this.opts.onSourceError?.(src.id, `start failed: ${e instanceof Error ? e.message : "error"}`);
+          this.starting = -1;
+          this.report(src.id, `start failed: ${e instanceof Error ? e.message : "error"}`);
           this.failedAt.set(src.id, this.now());
         }
       }
       this.active = -1; // nothing could start; the watchdog keeps trying
     } finally {
       this.switching = false;
+      // Inside finally: the success path leaves with `return`, which still runs finally but skips anything after it.
+      const pf = this.pendingFail;
+      this.pendingFail = null;
+      if (pf !== null && this.running) void this.onSourceError(pf);
     }
   }
 
   private async onSourceError(i: number): Promise<void> {
-    if (!this.running || i !== this.active) return;
+    if (!this.running) return;
+    if (this.switching) {
+      if (this.active === i || this.starting === i || this.active < 0) this.pendingFail = i;
+      return;
+    }
+    if (i !== this.active) return;
     this.failedAt.set(this.sources[i]!.id, this.now());
     this.switches++;
     await this.switchTo(i + 1, true);
@@ -174,7 +213,7 @@ export class StreamPool {
       return this.switchTo(0, true);
     }
     if (now - this.lastMsg > this.staleMs) {
-      this.opts.onSourceError?.(this.sources[this.active]!.id, `silent for ${now - this.lastMsg} ms`);
+      this.report(this.sources[this.active]!.id, `silent for ${now - this.lastMsg} ms`);
       this.failedAt.set(this.sources[this.active]!.id, now);
       this.switches++;
       return this.switchTo(this.active + 1, true);
@@ -200,7 +239,12 @@ export class PollingAccountSource implements StreamSource {
     private readonly timers: Pick<NonNullable<StreamPoolOptions["timers"]>, "setInterval" | "clearInterval"> = defaultTimers,
   ) {}
 
-  async start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void): Promise<StopFn> {
+  async start(
+    keys: readonly string[],
+    onUpdate: (u: AccountUpdate) => void,
+    _onError?: (e: Error) => void,
+    onAlive?: () => void,
+  ): Promise<StopFn> {
     const lastData = new Map<string, string>();
     const poll = async () => {
       const r = await this.rpc.read<{ context: { slot: number }; value: Array<{ data: [string, string] } | null> }>(
@@ -215,9 +259,17 @@ export class PollingAccountSource implements StreamSource {
         lastData.set(keys[i]!, data);
         onUpdate({ pubkey: keys[i]!, slot: r.context.slot, data, source: this.id });
       });
+      // A successful poll proves this source is alive even when nothing changed (quiet market): without this
+      // the watchdog dropped the last-resort poll after staleMs and the pool sat with no source.
+      onAlive?.();
     };
     void poll().catch(() => undefined);
     const h = this.timers.setInterval(() => void poll().catch(() => undefined), this.intervalMs);
     return () => this.timers.clearInterval(h);
   }
+}
+
+/** Replace anything that looks like a URL (may carry an API key) before it reaches a log or hook. */
+export function redactUrls(s: string): string {
+  return s.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url>");
 }

@@ -49,6 +49,11 @@ export declare class StreamPool {
     private running;
     private switching;
     private keys;
+    private stopPromise;
+    /** A source reported an error while a switch was in flight; handled once the switch ends. */
+    private pendingFail;
+    /** The source whose start() is in flight inside switchTo (-1 when none). */
+    private starting;
     private onUpdate;
     /** Source switches since start (metrics). */
     switches: number;
@@ -59,6 +64,9 @@ export declare class StreamPool {
     } | null;
     start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void): Promise<StopFn>;
     private deliver;
+    private stopAll;
+    /** Call the observability hook without letting a throwing hook break failover. Reasons are redacted of URLs. */
+    private report;
     private stopCurrent;
     /** Start the first source at or after `from` (wrapping once) that is not in its retry cool-off. */
     private switchTo;
@@ -77,5 +85,7 @@ export declare class PollingAccountSource implements StreamSource {
             maxStaleSlots?: number;
         }): Promise<T>;
     }, intervalMs?: number, timers?: Pick<NonNullable<StreamPoolOptions["timers"]>, "setInterval" | "clearInterval">);
-    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void): Promise<StopFn>;
+    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, _onError?: (e: Error) => void, onAlive?: () => void): Promise<StopFn>;
 }
+/** Replace anything that looks like a URL (may carry an API key) before it reaches a log or hook. */
+export declare function redactUrls(s: string): string;

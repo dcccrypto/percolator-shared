@@ -14,6 +14,8 @@ export interface AccountStreamFromEnvOptions extends WebSocketAccountSourceOptio
   pollMs?: number;
   extraSources?: StreamSource[];
   streamPool?: Omit<StreamPoolOptions, "resync">;
+  /** Slot tolerance for the gap-closing resync read (default 10). The pool's strict default rejects reads that race other reads by a slot. */
+  resyncMaxStaleSlots?: number;
 }
 
 export function createAccountStreamFromEnv(env: NodeJS.ProcessEnv, o: AccountStreamFromEnvOptions = {}): { stream: StreamPool; sources: string[] } {
@@ -34,6 +36,7 @@ export function createAccountStreamFromEnv(env: NodeJS.ProcessEnv, o: AccountStr
           const r = await pool.read<{ context: { slot: number }; value: Array<{ data: [string, string] } | null> }>(
             "getMultipleAccounts",
             [chunk, { encoding: "base64", commitment: "confirmed" }],
+            { maxStaleSlots: o.resyncMaxStaleSlots ?? 10 },
           );
           r.value.forEach((a, j) => {
             if (a) out.push({ pubkey: chunk[j]!, slot: r.context.slot, data: a.data[0], source: "resync" });

@@ -26,6 +26,8 @@ export interface StreamPoolOptions {
     /** Called after every switch with the account keys; returns the current values so the gap is closed. */
     resync?: (keys: readonly string[]) => Promise<AccountUpdate[]>;
     now?: () => number;
+    /** Called when a source fails to start or reports an error (id plus a short reason, never a URL). */
+    onSourceError?: (id: string, reason: string) => void;
     timers?: PoolTimers & {
         setInterval(fn: () => void, ms: number): unknown;
         clearInterval(h: unknown): void;

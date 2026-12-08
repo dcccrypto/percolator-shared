@@ -30,6 +30,8 @@ export interface StreamPoolOptions {
   /** Called after every switch with the account keys; returns the current values so the gap is closed. */
   resync?: (keys: readonly string[]) => Promise<AccountUpdate[]>;
   now?: () => number;
+  /** Called when a source fails to start or reports an error (id plus a short reason, never a URL). */
+  onSourceError?: (id: string, reason: string) => void;
   timers?: PoolTimers & { setInterval(fn: () => void, ms: number): unknown; clearInterval(h: unknown): void };
 }
 
@@ -127,7 +129,10 @@ export class StreamPool {
           this.stopActive = await src.start(
             this.keys,
             (u) => this.deliver({ ...u, source: src.id }),
-            () => void this.onSourceError(i),
+            (e) => {
+              this.opts.onSourceError?.(src.id, e?.message ?? "error");
+              void this.onSourceError(i);
+            },
             () => {
               if (this.active === i) this.lastMsg = this.now();
             },
@@ -143,7 +148,8 @@ export class StreamPool {
             }
           }
           return;
-        } catch {
+        } catch (e) {
+          this.opts.onSourceError?.(src.id, `start failed: ${e instanceof Error ? e.message : "error"}`);
           this.failedAt.set(src.id, this.now());
         }
       }
@@ -168,6 +174,7 @@ export class StreamPool {
       return this.switchTo(0, true);
     }
     if (now - this.lastMsg > this.staleMs) {
+      this.opts.onSourceError?.(this.sources[this.active]!.id, `silent for ${now - this.lastMsg} ms`);
       this.failedAt.set(this.sources[this.active]!.id, now);
       this.switches++;
       return this.switchTo(this.active + 1, true);

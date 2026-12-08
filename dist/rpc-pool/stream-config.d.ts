@@ -12,6 +12,8 @@ export interface AccountStreamFromEnvOptions extends WebSocketAccountSourceOptio
     pollMs?: number;
     extraSources?: StreamSource[];
     streamPool?: Omit<StreamPoolOptions, "resync">;
+    /** Slot tolerance for the gap-closing resync read (default 10). The pool's strict default rejects reads that race other reads by a slot. */
+    resyncMaxStaleSlots?: number;
 }
 export declare function createAccountStreamFromEnv(env: NodeJS.ProcessEnv, o?: AccountStreamFromEnvOptions): {
     stream: StreamPool;

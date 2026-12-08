@@ -89,7 +89,10 @@ export class StreamPool {
                 if (failed !== undefined && this.now() - failed < this.retryAfterMs && n > 1)
                     continue;
                 try {
-                    this.stopActive = await src.start(this.keys, (u) => this.deliver({ ...u, source: src.id }), () => void this.onSourceError(i), () => {
+                    this.stopActive = await src.start(this.keys, (u) => this.deliver({ ...u, source: src.id }), (e) => {
+                        this.opts.onSourceError?.(src.id, e?.message ?? "error");
+                        void this.onSourceError(i);
+                    }, () => {
                         if (this.active === i)
                             this.lastMsg = this.now();
                     });
@@ -107,7 +110,8 @@ export class StreamPool {
                     }
                     return;
                 }
-                catch {
+                catch (e) {
+                    this.opts.onSourceError?.(src.id, `start failed: ${e instanceof Error ? e.message : "error"}`);
                     this.failedAt.set(src.id, this.now());
                 }
             }
@@ -133,6 +137,7 @@ export class StreamPool {
             return this.switchTo(0, true);
         }
         if (now - this.lastMsg > this.staleMs) {
+            this.opts.onSourceError?.(this.sources[this.active].id, `silent for ${now - this.lastMsg} ms`);
             this.failedAt.set(this.sources[this.active].id, now);
             this.switches++;
             return this.switchTo(this.active + 1, true);

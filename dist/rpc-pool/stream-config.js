@@ -19,7 +19,7 @@ export function createAccountStreamFromEnv(env, o = {}) {
             const out = [];
             for (let i = 0; i < keys.length; i += 100) {
                 const chunk = keys.slice(i, i + 100);
-                const r = await pool.read("getMultipleAccounts", [chunk, { encoding: "base64", commitment: "confirmed" }]);
+                const r = await pool.read("getMultipleAccounts", [chunk, { encoding: "base64", commitment: "confirmed" }], { maxStaleSlots: o.resyncMaxStaleSlots ?? 10 });
                 r.value.forEach((a, j) => {
                     if (a)
                         out.push({ pubkey: chunk[j], slot: r.context.slot, data: a.data[0], source: "resync" });

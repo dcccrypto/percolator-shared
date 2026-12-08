@@ -15,7 +15,8 @@ export type StopFn = () => void | Promise<void>;
 export interface StreamSource {
     id: string;
     kind: "grpc" | "ws" | "poll";
-    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, onError: (e: Error) => void): Promise<StopFn>;
+    /** `onAlive` (optional) lets a source prove liveness without an account update (e.g. a slot heartbeat on a quiet market). */
+    start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, onError: (e: Error) => void, onAlive?: () => void): Promise<StopFn>;
 }
 export interface StreamPoolOptions {
     /** No message from the active source for this long = failover (default 5 s). */

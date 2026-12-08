@@ -18,7 +18,8 @@ export type StopFn = () => void | Promise<void>;
 export interface StreamSource {
   id: string;
   kind: "grpc" | "ws" | "poll";
-  start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, onError: (e: Error) => void): Promise<StopFn>;
+  /** `onAlive` (optional) lets a source prove liveness without an account update (e.g. a slot heartbeat on a quiet market). */
+  start(keys: readonly string[], onUpdate: (u: AccountUpdate) => void, onError: (e: Error) => void, onAlive?: () => void): Promise<StopFn>;
 }
 
 export interface StreamPoolOptions {
@@ -123,7 +124,14 @@ export class StreamPool {
         const failed = this.failedAt.get(src.id);
         if (failed !== undefined && this.now() - failed < this.retryAfterMs && n > 1) continue;
         try {
-          this.stopActive = await src.start(this.keys, (u) => this.deliver({ ...u, source: src.id }), () => void this.onSourceError(i));
+          this.stopActive = await src.start(
+            this.keys,
+            (u) => this.deliver({ ...u, source: src.id }),
+            () => void this.onSourceError(i),
+            () => {
+              if (this.active === i) this.lastMsg = this.now();
+            },
+          );
           this.active = i;
           this.lastMsg = this.now();
           this.failedAt.delete(src.id);

@@ -89,7 +89,10 @@ export class StreamPool {
                 if (failed !== undefined && this.now() - failed < this.retryAfterMs && n > 1)
                     continue;
                 try {
-                    this.stopActive = await src.start(this.keys, (u) => this.deliver({ ...u, source: src.id }), () => void this.onSourceError(i));
+                    this.stopActive = await src.start(this.keys, (u) => this.deliver({ ...u, source: src.id }), () => void this.onSourceError(i), () => {
+                        if (this.active === i)
+                            this.lastMsg = this.now();
+                    });
                     this.active = i;
                     this.lastMsg = this.now();
                     this.failedAt.delete(src.id);

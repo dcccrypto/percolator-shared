@@ -1,18 +1,7 @@
 import { Connection, type Commitment, type ConnectionConfig } from "@solana/web3.js";
 import { config } from "../config.js";
 
-/**
- * Build the Connection config for the primary/fallback RPC clients.
- *
- * When `config.rpcOrigin` (env `RPC_UPSTREAM_ORIGIN`) is set, every request
- * carries an `Origin` header — required by Origin-restricted RPC keys (e.g.
- * the padre.gg-provisioned devnet Helius key; see
- * `~/percolator-oracle-keeper/src/cross-cluster.ts`'s `devnetConn`, which
- * 401s "Unauthorized" on every devnet call without this exact header).
- * Backward-compatible: with no Origin configured this returns the plain
- * commitment string, matching the prior `new Connection(url, "confirmed")`
- * behaviour exactly.
- */
+/** With RPC_UPSTREAM_ORIGIN set every request carries that Origin header; without it the connection is made as before. */
 function connectionConfig(): Commitment | ConnectionConfig {
   if (!config.rpcOrigin) return "confirmed";
   return { commitment: "confirmed", httpHeaders: { Origin: config.rpcOrigin } };

@@ -1,6 +1,6 @@
 name: SDK publish smoke
 
-# Runs nightly and on demand to catch publish-time regressions in
+# Runs on demand, after an SDK publish and when its own files change (a published version never changes, so not every night) to catch publish-time regressions in
 # @percolatorct/sdk that are invisible when pnpm uses a workspace link.
 #
 # @percolatorct/shared has no SDK runtime call sites — it uses the SDK only for
@@ -12,12 +12,11 @@ name: SDK publish smoke
 #
 # To update the pinned version after a new SDK publish:
 #   1. Change SDK_VERSION below.
-#   2. Commit the change so nightly runs validate the new version.
+#   2. Commit the change so that the pull request validates the new version.
 
 on:
-  schedule:
-    # 06:00 UTC every day
-    - cron: "0 6 * * *"
+  pull_request:
+    paths: [".github/workflows/sdk-smoke.yml", "tests/sdk-smoke.test.ts", "package.json"]
   workflow_dispatch:
     inputs:
       sdk_version:
@@ -82,8 +81,7 @@ jobs:
 
       - name: Override SDK dep with published npm version
         run: |
-          pnpm add "@percolatorct/sdk@${{ steps.sdk_ver.outputs.version }}" \
-            --no-frozen-lockfile
+          pnpm add -D "@percolatorct/sdk@${{ steps.sdk_ver.outputs.version }}"
 
       - name: Verify installed SDK version
         run: |

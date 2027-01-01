@@ -53,6 +53,8 @@ const envSchemaBase = z.object({
   DISCOVERY_INTERVAL_MS: z.coerce.number().int().positive().optional(),
   HELIUS_WEBHOOK_SECRET: z.string().optional(),
   WEBHOOK_URL: z.string().url().optional(),
+  /** Origin header for RPC keys that are limited to one Origin */
+  RPC_UPSTREAM_ORIGIN: z.string().url().optional(),
 });
 
 export type EnvSchema = z.infer<typeof envSchemaBase>;

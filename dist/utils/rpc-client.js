@@ -1,5 +1,11 @@
 import { Connection } from "@solana/web3.js";
 import { config } from "../config.js";
+/** With RPC_UPSTREAM_ORIGIN set every request carries that Origin header; without it the connection is made as before. */
+function connectionConfig() {
+    if (!config.rpcOrigin)
+        return "confirmed";
+    return { commitment: "confirmed", httpHeaders: { Origin: config.rpcOrigin } };
+}
 const MAX_TOKENS = 10;
 const REFILL_INTERVAL_MS = 1_000;
 let tokens = MAX_TOKENS;
@@ -53,12 +59,12 @@ let _primaryConnection = null;
 let _fallbackConnection = null;
 export function getPrimaryConnection() {
     if (!_primaryConnection)
-        _primaryConnection = new Connection(config.rpcUrl, "confirmed");
+        _primaryConnection = new Connection(config.rpcUrl, connectionConfig());
     return _primaryConnection;
 }
 export function getFallbackConnection() {
     if (!_fallbackConnection)
-        _fallbackConnection = new Connection(config.fallbackRpcUrl, "confirmed");
+        _fallbackConnection = new Connection(config.fallbackRpcUrl, connectionConfig());
     return _fallbackConnection;
 }
 const accountCache = new Map();

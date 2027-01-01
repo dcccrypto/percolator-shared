@@ -1,5 +1,11 @@
-import { Connection } from "@solana/web3.js";
+import { Connection, type Commitment, type ConnectionConfig } from "@solana/web3.js";
 import { config } from "../config.js";
+
+/** With RPC_UPSTREAM_ORIGIN set every request carries that Origin header; without it the connection is made as before. */
+function connectionConfig(): Commitment | ConnectionConfig {
+  if (!config.rpcOrigin) return "confirmed";
+  return { commitment: "confirmed", httpHeaders: { Origin: config.rpcOrigin } };
+}
 
 const MAX_TOKENS = 10;
 const REFILL_INTERVAL_MS = 1_000;
@@ -62,12 +68,12 @@ let _primaryConnection: Connection | null = null;
 let _fallbackConnection: Connection | null = null;
 
 export function getPrimaryConnection(): Connection {
-  if (!_primaryConnection) _primaryConnection = new Connection(config.rpcUrl, "confirmed");
+  if (!_primaryConnection) _primaryConnection = new Connection(config.rpcUrl, connectionConfig());
   return _primaryConnection;
 }
 
 export function getFallbackConnection(): Connection {
-  if (!_fallbackConnection) _fallbackConnection = new Connection(config.fallbackRpcUrl, "confirmed");
+  if (!_fallbackConnection) _fallbackConnection = new Connection(config.fallbackRpcUrl, connectionConfig());
   return _fallbackConnection;
 }
 

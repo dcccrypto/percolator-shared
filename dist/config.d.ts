@@ -9,6 +9,8 @@ export declare const config: {
     readonly supabaseServiceRoleKey: string;
     readonly heliusApiKey: string;
     readonly fallbackRpcUrl: string;
+    /** Origin header for the primary and fallback RPC connections (rpc-client.ts), for RPC keys that are limited to one Origin. Unset = no header. */
+    readonly rpcOrigin: string | undefined;
     readonly port: number;
     readonly crankIntervalMs: number;
     readonly crankInactiveIntervalMs: number;

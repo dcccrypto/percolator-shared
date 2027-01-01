@@ -44,6 +44,8 @@ export const config = {
         ? (process.env.HELIUS_MAINNET_API_KEY ?? env.HELIUS_API_KEY ?? "")
         : (process.env.HELIUS_DEVNET_API_KEY ?? env.HELIUS_API_KEY ?? "")),
     fallbackRpcUrl: env.FALLBACK_RPC_URL ?? "https://api.devnet.solana.com",
+    /** Origin header for the primary and fallback RPC connections (rpc-client.ts), for RPC keys that are limited to one Origin. Unset = no header. */
+    rpcOrigin: env.RPC_UPSTREAM_ORIGIN,
     port: env.PORT ?? 3001,
     crankIntervalMs: env.CRANK_INTERVAL_MS ?? 30_000,
     crankInactiveIntervalMs: env.CRANK_INACTIVE_INTERVAL_MS ?? 60_000,

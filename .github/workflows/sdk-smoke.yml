@@ -74,8 +74,7 @@ jobs:
       # Install dependencies from the *existing* lockfile first so all other
       # packages (vitest, @solana/web3.js, @sentry/node …) are present, then
       # override only the SDK dep to the target npm version.
-      # --no-frozen-lockfile is intentional: we are mutating one dep, not
-      # reproducing a build.
+      # The lockfile changes here on purpose: one dependency, not a build.
       - name: Install dependencies (frozen lockfile for non-SDK packages)
         run: pnpm install --frozen-lockfile
 

@@ -1,14 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 /**
- * Origin-header support for the primary/fallback RPC connections (v18 wire
- * migration). Some devnet Helius keys (e.g. the padre.gg-provisioned key used
- * by percolator-oracle-keeper's devnetConn) are Origin-restricted: every call
- * 401s "Unauthorized" without the exact registered Origin header. This tests
- * that rpc-client.ts forwards `config.rpcOrigin` (env `RPC_UPSTREAM_ORIGIN`)
- * into `new Connection(url, { httpHeaders: { Origin } })`, and that omitting
- * it preserves the prior `new Connection(url, "confirmed")` behaviour exactly
- * (backward compatibility — most deployments never set an Origin).
+ * With RPC_UPSTREAM_ORIGIN every request of the primary and the fallback connection carries that Origin header; without it nothing changes.
  *
  * We spy on the `Connection` constructor via a partial `@solana/web3.js`
  * mock rather than inspecting a live Connection instance, because web3.js
@@ -57,9 +50,9 @@ describe("rpc-client Origin support", () => {
   it("passes the Origin header on both connections when rpcOrigin is set", async () => {
     vi.doMock("../../src/config.js", () => ({
       config: {
-        rpcUrl: "https://devnet.helius-rpc.com/?api-key=padre",
+        rpcUrl: "https://devnet.helius-rpc.com/?api-key=test",
         fallbackRpcUrl: "https://api.devnet.solana.com",
-        rpcOrigin: "https://trade.padre.gg",
+        rpcOrigin: "https://app.example",
       },
     }));
 
@@ -69,12 +62,12 @@ describe("rpc-client Origin support", () => {
 
     expect(connectionCalls).toEqual([
       [
-        "https://devnet.helius-rpc.com/?api-key=padre",
-        { commitment: "confirmed", httpHeaders: { Origin: "https://trade.padre.gg" } },
+        "https://devnet.helius-rpc.com/?api-key=test",
+        { commitment: "confirmed", httpHeaders: { Origin: "https://app.example" } },
       ],
       [
         "https://api.devnet.solana.com",
-        { commitment: "confirmed", httpHeaders: { Origin: "https://trade.padre.gg" } },
+        { commitment: "confirmed", httpHeaders: { Origin: "https://app.example" } },
       ],
     ]);
   });
